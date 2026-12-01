@@ -151,6 +151,7 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
                 database.scenes(routeForEpisode.id, episodeForDialog.first, episodeForDialog.second)
             },
             onDismiss = { selectedEpisode = null },
+            onOpenScene = { selectedScene = it },
             onSaveScene = { key, title, type, summary, assetNote ->
                 database.saveScene(routeForEpisode.id, episodeForDialog.first, episodeForDialog.second,
                     key, title, type, summary, assetNote)
@@ -332,6 +333,7 @@ private fun EpisodeArchiveDialog(
     episode: Int,
     scenes: List<CollectorScene>,
     onDismiss: () -> Unit,
+    onOpenScene: (CollectorScene) -> Unit,
     onSaveScene: (String, String, String, String, String) -> Unit
 ) {
     var showAddScene by remember { mutableStateOf(false) }
@@ -352,7 +354,7 @@ private fun EpisodeArchiveDialog(
                             Text("Тип: ${scene.type} · Ключ: ${scene.key}", style = MaterialTheme.typography.labelSmall)
                             if (scene.summary.isNotBlank()) Text(scene.summary)
                             if (scene.assetNote.isNotBlank()) Text("Материалы: ${scene.assetNote}")
-                            OutlinedButton(onClick = { selectedScene = scene }) { Text("Открыть карточку сцены") }
+                            OutlinedButton(onClick = { onOpenScene(scene) }) { Text("Открыть карточку сцены") }
                         }
                     }
                 }
