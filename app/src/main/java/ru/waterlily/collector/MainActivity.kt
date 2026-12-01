@@ -41,18 +41,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         database = CollectorDatabase(this)
         setContent {
+            var selectedAppLabel by remember { mutableStateOf(appPrefs.getString("target_app_label", null)) }
+            var selectedPackage by remember { mutableStateOf(appPrefs.getString("target_app_package", null)) }
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     CollectorApp(
                         database,
-                        selectedAppLabel = appPrefs.getString("target_app_label", null),
-                        selectedPackage = appPrefs.getString("target_app_package", null),
+                        selectedAppLabel = selectedAppLabel,
+                        selectedPackage = selectedPackage,
                         availableApps = loadLaunchableApps(),
                         onSelectApp = { app ->
                             appPrefs.edit()
                                 .putString("target_app_label", app.label)
                                 .putString("target_app_package", app.packageName)
                                 .apply()
+                            selectedAppLabel = app.label
+                            selectedPackage = app.packageName
                         },
                         onSnapshot = { database.createSnapshot() != null }
                     )
