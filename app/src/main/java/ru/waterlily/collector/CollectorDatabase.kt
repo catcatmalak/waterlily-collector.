@@ -156,7 +156,12 @@ class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.application
     fun addCharacter(name: String, description: String = ""): Long {
         require(name.isNotBlank())
         val values = ContentValues().apply { put("name", name.trim()); put("description", description) }
-        return writableDatabase.insertWithOnConflict("characters", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        val updated = writableDatabase.update("characters", values, "name = ?", arrayOf(name.trim()))
+        return if (updated > 0) {
+            readableDatabase.rawQuery("SELECT id FROM characters WHERE name = ?", arrayOf(name.trim())).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else -1L
+            }
+        } else writableDatabase.insertOrThrow("characters", null, values)
     }
 
     fun ensureEpisode(routeId: Long, season: Int, episode: Int) {
@@ -173,7 +178,50 @@ class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.application
             put("title", title); put("scene_type", type); put("summary", summary); put("asset_note", assetNote)
             put("created_at", System.currentTimeMillis())
         }
-        return writableDatabase.insertWithOnConflict("scenes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        val where = if (routeId == null) {
+            "route_id IS NULL AND season_number = ? AND episode_number = ? AND scene_key = ?"
+        } else {
+            "route_id = ? AND season_number = ? AND episode_number = ? AND scene_key = ?"
+        }
+        val args = if (routeId == null) arrayOf(season.toString(), episode.toString(), key)
+            else arrayOf(routeId.toString(), season.toString(), episode.toString(), key)
+        val updated = writableDatabase.update("scenes", values, where, args)
+        if (updated > 0) {
+            readableDatabase.rawQuery("SELECT id FROM scenes WHERE $where", args).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else -1L
+            }
+        } else writableDatabase.insertOrThrow("scenes", null, values)
+    }
+
+    fun saveChoice(sceneId: Long, prompt: String, selectedOption: String, consequence: String): Long {
+        require(prompt.isNotBlank())
+        val values = ContentValues().apply {
+            put("scene_id", sceneId); put("prompt", prompt)
+            put("selected_option", selectedOption); put("consequence_note", consequence)
+        }
+        return writableDatabase.insertOrThrow("choices", null, values)
+    }
+
+    fun addChoiceOption(choiceId: Long, option: String, consequence: String = ""): Long {
+        require(option.isNotBlank())
+        val values = ContentValues().apply {
+            put("choice_id", choiceId); put("option_text", option); put("observed_consequence", consequence)
+        }
+        return writableDatabase.insertWithOnConflict("choice_options", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun addSceneCondition(sceneId: Long, condition: String, verified: Boolean = false): Long {
+        require(condition.isNotBlank())
+        val values = ContentValues().apply {
+            put("scene_id", sceneId); put("condition_text", condition); put("verified", if (verified) 1 else 0)
+        }
+        return writableDatabase.insertOrThrow("scene_conditions", null, values)
+    }
+
+    fun markEpisodeReviewed(routeId: Long, season: Int, episode: Int) {
+        val values = ContentValues().apply { put("status", "reviewed"); put("reviewed_at", System.currentTimeMillis()) }
+        writableDatabase.update("episodes", values, "route_id = ? AND season_number = ? AND episode_number = ?",
+            arrayOf(routeId.toString(), season.toString(), episode.toString()))
     }
 
     fun addReviewItem(routeId: Long?, season: Int?, episode: Int?, screenNote: String, recognized: String, choices: String) {
