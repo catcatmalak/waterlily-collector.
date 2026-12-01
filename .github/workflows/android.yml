@@ -42,6 +42,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restore stable debug signing key
+        run: |
+          base64 --decode keystore/waterlily-debug.keystore.base64 > app/waterlily-debug.keystore
+
       - name: Assemble debug APK
         run: gradle --no-daemon :app:assembleDebug
 
