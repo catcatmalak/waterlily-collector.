@@ -1,6 +1,8 @@
 package ru.waterlily.collector
 
 import android.os.Bundle
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,19 +32,46 @@ import androidx.compose.ui.unit.dp
 
 private enum class Section { ARCHIVE, COMPARE, SETTINGS }
 
+private data class LaunchableApp(val label: String, val packageName: String)
+
 class MainActivity : ComponentActivity() {
     private lateinit var database: CollectorDatabase
+    private val appPrefs by lazy { getSharedPreferences("collector_settings", MODE_PRIVATE) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         database = CollectorDatabase(this)
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    CollectorApp(database, onSnapshot = { database.createSnapshot() != null })
+                    CollectorApp(
+                        database,
+                        selectedAppLabel = appPrefs.getString("target_app_label", null),
+                        selectedPackage = appPrefs.getString("target_app_package", null),
+                        availableApps = loadLaunchableApps(),
+                        onSelectApp = { app ->
+                            appPrefs.edit()
+                                .putString("target_app_label", app.label)
+                                .putString("target_app_package", app.packageName)
+                                .apply()
+                        },
+                        onSnapshot = { database.createSnapshot() != null }
+                    )
                 }
             }
         }
     }
+    private fun loadLaunchableApps(): List<LaunchableApp> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            .mapNotNull { info ->
+                val packageName = info.activityInfo?.packageName ?: return@mapNotNull null
+                val label = info.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() } ?: packageName
+                LaunchableApp(label, packageName)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+    }
+
     override fun onDestroy() {
         if (::database.isInitialized) database.close()
         super.onDestroy()
@@ -49,11 +79,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean) {
+private fun CollectorApp(
+    database: CollectorDatabase,
+    selectedAppLabel: String?,
+    selectedPackage: String?,
+    availableApps: List<LaunchableApp>,
+    onSelectApp: (LaunchableApp) -> Unit,
+    onSnapshot: () -> Boolean
+) {
     var section by remember { mutableStateOf(Section.ARCHIVE) }
     var refresh by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
     var showAddRoute by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
     var selectedRoute by remember { mutableStateOf<CollectorRoute?>(null) }
     var selectedEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selectedScene by remember { mutableStateOf<CollectorScene?>(null) }
@@ -113,10 +151,48 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
                     Text("Данные находятся в локальной SQLite-базе на этом устройстве. Сетевой отправки данных нет.")
                     Button(onClick = { if (onSnapshot()) refresh++ }) { Text("Создать версию базы") }
                     Text("Версии базы сохраняются во внутренней папке приложения.")
-                    Text("Управление Iroke пока выключено: перед его включением нужны отдельные испытания распознавания и явные разрешения Android.")
+                    Text("Подключение игры", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (selectedPackage == null) "Игра пока не выбрана."
+                        else "Выбрано: ${selectedAppLabel ?: selectedPackage}\nПакет: $selectedPackage"
+                    )
+                    Button(onClick = { showAppPicker = true }) {
+                        Text(if (selectedPackage == null) "Выбрать Iroke" else "Изменить приложение")
+                    }
+                    Text("Пока это только выбор установленного приложения. Наблюдение за экраном и распознавание текста будут добавлены и проверены отдельно.")
                 }
             }
         }
+    }
+
+    if (showAppPicker) {
+        AlertDialog(
+            onDismissRequest = { showAppPicker = false },
+            title = { Text("Выбери Iroke") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (availableApps.isEmpty()) Text("Не удалось получить список приложений.")
+                    availableApps.forEach { app ->
+                        TextButton(
+                            onClick = {
+                                onSelectApp(app)
+                                showAppPicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(app.label)
+                                Text(app.packageName, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAppPicker = false }) { Text("Закрыть") } }
+        )
     }
 
     if (showAddRoute) AddRouteDialog(
