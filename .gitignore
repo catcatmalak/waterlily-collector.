@@ -8,3 +8,6 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Recreated by CI from the tracked base64 debug signing key
+app/waterlily-debug.keystore
