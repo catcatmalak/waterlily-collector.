@@ -186,7 +186,7 @@ class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.application
         val args = if (routeId == null) arrayOf(season.toString(), episode.toString(), key)
             else arrayOf(routeId.toString(), season.toString(), episode.toString(), key)
         val updated = writableDatabase.update("scenes", values, where, args)
-        if (updated > 0) {
+        return if (updated > 0) {
             readableDatabase.rawQuery("SELECT id FROM scenes WHERE $where", args).use { c ->
                 if (c.moveToFirst()) c.getLong(0) else -1L
             }
