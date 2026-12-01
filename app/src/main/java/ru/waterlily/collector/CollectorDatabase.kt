@@ -15,6 +15,10 @@ data class CollectorRoute(val id: Long, val character: String, val path: String,
 data class ArchiveCounts(val routes: Int, val scenes: Int, val choices: Int, val characters: Int, val pendingReview: Int)
 data class CollectorEpisode(val season: Int, val episode: Int, val status: String)
 data class CollectorScene(val id: Long, val key: String, val title: String, val type: String, val summary: String, val assetNote: String)
+data class CollectorChoice(val id: Long, val prompt: String, val selected: String, val consequence: String, val options: List<CollectorOption>)
+data class CollectorOption(val id: Long, val text: String, val consequence: String)
+data class CollectorCondition(val id: Long, val text: String, val verified: Boolean)
+data class CollectorCharacter(val id: Long, val name: String, val description: String)
 
 /** Local-only archive with transactional SQLite writes and explicit version snapshots. */
 class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -276,6 +280,84 @@ class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.application
                LIMIT 200""".trimIndent(),
             arrayOf(like, like, like, like, like, like)
         ).use { c -> while (c.moveToNext()) rows += c.getString(0) }
+        return rows
+    }
+
+
+    fun sceneChoices(sceneId: Long): List<CollectorChoice> {
+        val rows = mutableListOf<CollectorChoice>()
+        readableDatabase.rawQuery("SELECT id, prompt, selected_option, consequence_note FROM choices WHERE scene_id = ? ORDER BY id", arrayOf(sceneId.toString())).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val options = mutableListOf<CollectorOption>()
+                readableDatabase.rawQuery("SELECT id, option_text, observed_consequence FROM choice_options WHERE choice_id = ? ORDER BY id", arrayOf(id.toString())).use { o ->
+                    while (o.moveToNext()) options += CollectorOption(o.getLong(0), o.getString(1), o.getString(2))
+                }
+                rows += CollectorChoice(id, c.getString(1), c.getString(2), c.getString(3), options)
+            }
+        }
+        return rows
+    }
+
+    fun sceneConditions(sceneId: Long): List<CollectorCondition> {
+        val rows = mutableListOf<CollectorCondition>()
+        readableDatabase.rawQuery("SELECT id, condition_text, verified FROM scene_conditions WHERE scene_id = ? ORDER BY id", arrayOf(sceneId.toString())).use { c ->
+            while (c.moveToNext()) rows += CollectorCondition(c.getLong(0), c.getString(1), c.getInt(2) == 1)
+        }
+        return rows
+    }
+
+    fun allCharacters(): List<CollectorCharacter> {
+        val rows = mutableListOf<CollectorCharacter>()
+        readableDatabase.rawQuery("SELECT id, name, description FROM characters ORDER BY name", null).use { c ->
+            while (c.moveToNext()) rows += CollectorCharacter(c.getLong(0), c.getString(1), c.getString(2))
+        }
+        return rows
+    }
+
+    fun sceneCharacters(sceneId: Long): List<CollectorCharacter> {
+        val rows = mutableListOf<CollectorCharacter>()
+        readableDatabase.rawQuery("""SELECT c.id, c.name, c.description FROM characters c
+            INNER JOIN scene_characters sc ON sc.character_id = c.id WHERE sc.scene_id = ? ORDER BY c.name""",
+            arrayOf(sceneId.toString())).use { c ->
+            while (c.moveToNext()) rows += CollectorCharacter(c.getLong(0), c.getString(1), c.getString(2))
+        }
+        return rows
+    }
+
+    fun attachCharacter(sceneId: Long, characterId: Long, note: String = "") {
+        val values = ContentValues().apply { put("scene_id", sceneId); put("character_id", characterId); put("interaction_note", note) }
+        writableDatabase.insertWithOnConflict("scene_characters", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun updateScene(sceneId: Long, title: String, type: String, summary: String, assetNote: String) {
+        val values = ContentValues().apply { put("title", title); put("scene_type", type); put("summary", summary); put("asset_note", assetNote) }
+        writableDatabase.update("scenes", values, "id = ?", arrayOf(sceneId.toString()))
+    }
+
+    fun deleteScene(sceneId: Long) {
+        writableDatabase.delete("scenes", "id = ?", arrayOf(sceneId.toString()))
+    }
+
+    fun deleteChoice(choiceId: Long) {
+        writableDatabase.delete("choices", "id = ?", arrayOf(choiceId.toString()))
+    }
+
+    fun deleteCondition(conditionId: Long) {
+        writableDatabase.delete("scene_conditions", "id = ?", arrayOf(conditionId.toString()))
+    }
+
+    fun markConditionVerified(conditionId: Long, verified: Boolean) {
+        val values = ContentValues().apply { put("verified", if (verified) 1 else 0) }
+        writableDatabase.update("scene_conditions", values, "id = ?", arrayOf(conditionId.toString()))
+    }
+
+    fun routeSceneSummaries(routeId: Long): List<String> {
+        val rows = mutableListOf<String>()
+        readableDatabase.rawQuery("""SELECT 'С' || season_number || ' · Э' || episode_number || ': ' || title
+            FROM scenes WHERE route_id = ? ORDER BY season_number, episode_number, id""", arrayOf(routeId.toString())).use { c ->
+            while (c.moveToNext()) rows += c.getString(0)
+        }
         return rows
     }
 
