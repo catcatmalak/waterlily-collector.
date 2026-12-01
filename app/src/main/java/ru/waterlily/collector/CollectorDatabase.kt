@@ -13,6 +13,8 @@ import java.util.Locale
 
 data class CollectorRoute(val id: Long, val character: String, val path: String, val revelationMax: Boolean)
 data class ArchiveCounts(val routes: Int, val scenes: Int, val choices: Int, val characters: Int, val pendingReview: Int)
+data class CollectorEpisode(val season: Int, val episode: Int, val status: String)
+data class CollectorScene(val id: Long, val key: String, val title: String, val type: String, val summary: String, val assetNote: String)
 
 /** Local-only archive with transactional SQLite writes and explicit version snapshots. */
 class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -130,6 +132,32 @@ class CollectorDatabase(context: Context) : SQLiteOpenHelper(context.application
         val result = mutableListOf<CollectorRoute>()
         readableDatabase.rawQuery("SELECT id, character_name, path_name, revelation_max FROM routes ORDER BY character_name, path_name", null).use { c ->
             while (c.moveToNext()) result += CollectorRoute(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3) == 1)
+        }
+        return result
+    }
+
+    fun episodes(routeId: Long): List<CollectorEpisode> {
+        val result = mutableListOf<CollectorEpisode>()
+        readableDatabase.rawQuery(
+            "SELECT season_number, episode_number, status FROM episodes WHERE route_id = ? ORDER BY season_number, episode_number",
+            arrayOf(routeId.toString())
+        ).use { c ->
+            while (c.moveToNext()) result += CollectorEpisode(c.getInt(0), c.getInt(1), c.getString(2))
+        }
+        return result
+    }
+
+    fun scenes(routeId: Long, season: Int, episode: Int): List<CollectorScene> {
+        val result = mutableListOf<CollectorScene>()
+        readableDatabase.rawQuery(
+            """SELECT id, scene_key, title, scene_type, summary, asset_note
+               FROM scenes WHERE route_id = ? AND season_number = ? AND episode_number = ?
+               ORDER BY id""".trimIndent(),
+            arrayOf(routeId.toString(), season.toString(), episode.toString())
+        ).use { c ->
+            while (c.moveToNext()) result += CollectorScene(
+                c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5)
+            )
         }
         return result
     }
