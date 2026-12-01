@@ -12,8 +12,23 @@ android {
         applicationId = "ru.waterlily.collector"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    signingConfigs {
+        create("waterlilyDebug") {
+            storeFile = file("waterlily-debug.keystore")
+            storePassword = "WaterlilyDebug2026!"
+            keyAlias = "waterlily-debug"
+            keyPassword = "WaterlilyDebug2026!"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("waterlilyDebug")
+        }
     }
 
     buildFeatures {
