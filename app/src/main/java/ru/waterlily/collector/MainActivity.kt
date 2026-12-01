@@ -55,6 +55,7 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
     var search by remember { mutableStateOf("") }
     var showAddRoute by remember { mutableStateOf(false) }
     var selectedRoute by remember { mutableStateOf<CollectorRoute?>(null) }
+    var selectedEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val counts = remember(refresh) { database.counts() }
     val routes = remember(refresh) { database.routes() }
     val results = remember(search, refresh) { database.search(search) }
@@ -126,11 +127,36 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
         }
     )
     selectedRoute?.let { route ->
-        EpisodeDialog(route, onDismiss = { selectedRoute = null }, onSave = { season, episode ->
-            database.ensureEpisode(route.id, season, episode)
-            database.createSnapshot()
-            refresh++
-        })
+        EpisodesDialog(
+            route = route,
+            episodes = remember(refresh, route.id) { database.episodes(route.id) },
+            onDismiss = { selectedRoute = null },
+            onAdd = { season, episode ->
+                database.ensureEpisode(route.id, season, episode)
+                database.createSnapshot()
+                refresh++
+            },
+            onOpen = { season, episode -> selectedEpisode = season to episode }
+        )
+    }
+    val routeForEpisode = selectedRoute
+    val episodeForDialog = selectedEpisode
+    if (routeForEpisode != null && episodeForDialog != null) {
+        EpisodeArchiveDialog(
+            route = routeForEpisode,
+            season = episodeForDialog.first,
+            episode = episodeForDialog.second,
+            scenes = remember(refresh, routeForEpisode.id, episodeForDialog) {
+                database.scenes(routeForEpisode.id, episodeForDialog.first, episodeForDialog.second)
+            },
+            onDismiss = { selectedEpisode = null },
+            onSaveScene = { key, title, type, summary, assetNote ->
+                database.saveScene(routeForEpisode.id, episodeForDialog.first, episodeForDialog.second,
+                    key, title, type, summary, assetNote)
+                database.createSnapshot()
+                refresh++
+            }
+        )
     }
 }
 
@@ -157,25 +183,131 @@ private fun AddRouteDialog(onDismiss: () -> Unit, onAdd: (String, String) -> Uni
 }
 
 @Composable
-private fun EpisodeDialog(route: CollectorRoute, onDismiss: () -> Unit, onSave: (Int, Int) -> Unit) {
+private fun EpisodesDialog(
+    route: CollectorRoute,
+    episodes: List<CollectorEpisode>,
+    onDismiss: () -> Unit,
+    onAdd: (Int, Int) -> Unit,
+    onOpen: (Int, Int) -> Unit
+) {
     var season by remember { mutableStateOf("1") }
     var episode by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("${route.character} — ${route.path}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Число сезонов и эпизодов не зашито в приложение.")
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Эпизоды маршрута", style = MaterialTheme.typography.titleMedium)
+                if (episodes.isEmpty()) Text("Эпизоды пока не добавлены.")
+                episodes.forEach { item ->
+                    OutlinedButton(
+                        onClick = { onOpen(item.season, item.episode) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Сезон ${item.season} · Эпизод ${item.episode} · ${if (item.status == "reviewed") "проверен" else "в работе"}")
+                    }
+                }
+                Text("Добавить эпизод", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(season, { season = it.filter(Char::isDigit) }, label = { Text("Сезон") })
                 OutlinedTextField(episode, { episode = it.filter(Char::isDigit) }, label = { Text("Эпизод") })
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val s = season.toIntOrNull(); val e = episode.toIntOrNull()
-                if (s != null && e != null && s > 0 && e > 0) onSave(s, e)
-            }, enabled = (season.toIntOrNull() ?: 0) > 0 && (episode.toIntOrNull() ?: 0) > 0) { Text("Сохранить") }
+            Button(
+                onClick = {
+                    val s = season.toIntOrNull()
+                    val e = episode.toIntOrNull()
+                    if (s != null && e != null && s > 0 && e > 0) onAdd(s, e)
+                },
+                enabled = (season.toIntOrNull() ?: 0) > 0 && (episode.toIntOrNull() ?: 0) > 0
+            ) { Text("Добавить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
+}
+
+@Composable
+private fun EpisodeArchiveDialog(
+    route: CollectorRoute,
+    season: Int,
+    episode: Int,
+    scenes: List<CollectorScene>,
+    onDismiss: () -> Unit,
+    onSaveScene: (String, String, String, String, String) -> Unit
+) {
+    var showAddScene by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Сезон $season · Эпизод $episode") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("${route.character} — ${route.path}", style = MaterialTheme.typography.labelLarge)
+                if (scenes.isEmpty()) Text("В этом эпизоде пока нет записанных сцен.")
+                scenes.forEach { scene ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(scene.title.ifBlank { "Сцена без названия" }, style = MaterialTheme.typography.titleMedium)
+                            Text("Тип: ${scene.type} · Ключ: ${scene.key}", style = MaterialTheme.typography.labelSmall)
+                            if (scene.summary.isNotBlank()) Text(scene.summary)
+                            if (scene.assetNote.isNotBlank()) Text("Материалы: ${scene.assetNote}")
+                        }
+                    }
+                }
+                Button(onClick = { showAddScene = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Добавить сцену")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
+    )
+    if (showAddScene) {
+        AddSceneDialog(
+            onDismiss = { showAddScene = false },
+            onSave = { key, title, type, summary, assetNote ->
+                onSaveScene(key, title, type, summary, assetNote)
+                showAddScene = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddSceneDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String) -> Unit
+) {
+    var key by remember { mutableStateOf("scene_${System.currentTimeMillis()}") }
+    var title by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("story") }
+    var summary by remember { mutableStateOf("") }
+    var assetNote by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новая сцена") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(title, { title = it }, label = { Text("Название сцены") })
+                OutlinedTextField(key, { key = it }, label = { Text("Внутренний ключ") })
+                OutlinedTextField(type, { type = it }, label = { Text("Тип сцены") })
+                OutlinedTextField(summary, { summary = it }, label = { Text("Описание / заметка") }, minLines = 3)
+                OutlinedTextField(assetNote, { assetNote = it }, label = { Text("Иллюстрации и материалы") })
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(key.trim(), title.trim(), type.trim().ifBlank { "story" }, summary.trim(), assetNote.trim()) },
+                enabled = key.isNotBlank() && title.isNotBlank()
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
