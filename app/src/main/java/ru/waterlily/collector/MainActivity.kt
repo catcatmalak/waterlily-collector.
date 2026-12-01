@@ -56,6 +56,7 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
     var showAddRoute by remember { mutableStateOf(false) }
     var selectedRoute by remember { mutableStateOf<CollectorRoute?>(null) }
     var selectedEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var selectedScene by remember { mutableStateOf<CollectorScene?>(null) }
     val counts = remember(refresh) { database.counts() }
     val routes = remember(refresh) { database.routes() }
     val results = remember(search, refresh) { database.search(search) }
@@ -158,6 +159,101 @@ private fun CollectorApp(database: CollectorDatabase, onSnapshot: () -> Boolean)
             }
         )
     }
+
+    selectedScene?.let { scene ->
+        SceneDetailsDialog(
+            scene = scene,
+            choices = remember(refresh, scene.id) { database.sceneChoices(scene.id) },
+            conditions = remember(refresh, scene.id) { database.sceneConditions(scene.id) },
+            characters = remember(refresh, scene.id) { database.sceneCharacters(scene.id) },
+            onDismiss = { selectedScene = null },
+            onAddChoice = { prompt, selected, consequence, options ->
+                val choiceId = database.saveChoice(scene.id, prompt, selected, consequence)
+                options.filter { it.isNotBlank() }.forEach { database.addChoiceOption(choiceId, it) }
+                database.createSnapshot(); refresh++
+            },
+            onAddCondition = { database.addSceneCondition(scene.id, it); database.createSnapshot(); refresh++ },
+            onAddCharacter = { name, description ->
+                val id = database.addCharacter(name, description); database.attachCharacter(scene.id, id)
+                database.createSnapshot(); refresh++
+            },
+            onEdit = { title, type, summary, assets ->
+                database.updateScene(scene.id, title, type, summary, assets); database.createSnapshot(); refresh++
+            },
+            onDelete = { database.deleteScene(scene.id); database.createSnapshot(); selectedScene = null; refresh++ },
+            onDeleteChoice = { database.deleteChoice(it); database.createSnapshot(); refresh++ },
+            onDeleteCondition = { database.deleteCondition(it); database.createSnapshot(); refresh++ },
+            onVerifyCondition = { id, checked -> database.markConditionVerified(id, checked); database.createSnapshot(); refresh++ }
+        )
+    }
+
+}
+
+
+@Composable
+private fun SceneDetailsDialog(
+    scene: CollectorScene, choices: List<CollectorChoice>, conditions: List<CollectorCondition>,
+    characters: List<CollectorCharacter>, onDismiss: () -> Unit,
+    onAddChoice: (String, String, String, List<String>) -> Unit, onAddCondition: (String) -> Unit,
+    onAddCharacter: (String, String) -> Unit, onEdit: (String, String, String, String) -> Unit,
+    onDelete: () -> Unit, onDeleteChoice: (Long) -> Unit, onDeleteCondition: (Long) -> Unit,
+    onVerifyCondition: (Long, Boolean) -> Unit
+) {
+    var editing by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf(scene.title) }; var type by remember { mutableStateOf(scene.type) }
+    var summary by remember { mutableStateOf(scene.summary) }; var assets by remember { mutableStateOf(scene.assetNote) }
+    var prompt by remember { mutableStateOf("") }; var selected by remember { mutableStateOf("") }
+    var consequence by remember { mutableStateOf("") }; var options by remember { mutableStateOf("") }
+    var condition by remember { mutableStateOf("") }; var character by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }; var confirmDelete by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Карточка сцены") }, text = {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (editing) {
+                OutlinedTextField(title, { title = it }, label = { Text("Название") })
+                OutlinedTextField(type, { type = it }, label = { Text("Тип") })
+                OutlinedTextField(summary, { summary = it }, label = { Text("Описание и заметки") }, minLines = 3)
+                OutlinedTextField(assets, { assets = it }, label = { Text("Материалы") })
+                Button(onClick = { onEdit(title, type, summary, assets); editing = false }) { Text("Сохранить изменения") }
+            } else {
+                Text(title, style = MaterialTheme.typography.titleMedium); Text("Ключ: ${scene.key} · $type")
+                Text(summary); TextButton(onClick = { editing = true }) { Text("Редактировать сцену") }
+            }
+            Text("Персонажи", style = MaterialTheme.typography.titleMedium)
+            characters.forEach { Text("• ${it.name}") }
+            OutlinedTextField(character, { character = it }, label = { Text("Имя персонажа") })
+            OutlinedTextField(description, { description = it }, label = { Text("Описание персонажа") })
+            Button(enabled = character.isNotBlank(), onClick = { onAddCharacter(character, description); character = ""; description = "" }) { Text("Добавить персонажа к сцене") }
+            Text("Выборы и варианты", style = MaterialTheme.typography.titleMedium)
+            choices.forEach { c ->
+                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(8.dp)) {
+                    Text(c.prompt); if (c.selected.isNotBlank()) Text("Выбрано: ${c.selected}")
+                    if (c.consequence.isNotBlank()) Text("Последствие: ${c.consequence}")
+                    c.options.forEach { Text("– ${it.text}") }
+                    TextButton(onClick = { onDeleteChoice(c.id) }) { Text("Удалить выбор") }
+                } }
+            }
+            OutlinedTextField(prompt, { prompt = it }, label = { Text("Текст выбора") })
+            OutlinedTextField(options, { options = it }, label = { Text("Все варианты, каждый с новой строки") }, minLines = 2)
+            OutlinedTextField(selected, { selected = it }, label = { Text("Выбранный вариант") })
+            OutlinedTextField(consequence, { consequence = it }, label = { Text("Последствия") }, minLines = 2)
+            Button(enabled = prompt.isNotBlank(), onClick = { onAddChoice(prompt, selected, consequence, options.lines()); prompt = ""; options = ""; selected = ""; consequence = "" }) { Text("Сохранить выбор") }
+            Text("Условия открытия", style = MaterialTheme.typography.titleMedium)
+            conditions.forEach { c ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${if (c.verified) "✓" else "○"} ${c.text}", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onVerifyCondition(c.id, !c.verified) }) { Text("Проверить") }
+                    TextButton(onClick = { onDeleteCondition(c.id) }) { Text("×") }
+                }
+            }
+            OutlinedTextField(condition, { condition = it }, label = { Text("Новое условие") })
+            Button(enabled = condition.isNotBlank(), onClick = { onAddCondition(condition); condition = "" }) { Text("Добавить условие") }
+            TextButton(onClick = { confirmDelete = true }) { Text("Удалить сцену") }
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Удалить сцену?") },
+        text = { Text("Связанные выборы и условия также будут удалены. Это нельзя отменить.") },
+        confirmButton = { Button(onClick = onDelete) { Text("Удалить") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } })
 }
 
 @Composable
@@ -256,6 +352,7 @@ private fun EpisodeArchiveDialog(
                             Text("Тип: ${scene.type} · Ключ: ${scene.key}", style = MaterialTheme.typography.labelSmall)
                             if (scene.summary.isNotBlank()) Text(scene.summary)
                             if (scene.assetNote.isNotBlank()) Text("Материалы: ${scene.assetNote}")
+                            OutlinedButton(onClick = { selectedScene = scene }) { Text("Открыть карточку сцены") }
                         }
                     }
                 }
