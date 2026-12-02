@@ -63,7 +63,8 @@ class MainActivity : ComponentActivity() {
                         onSnapshot = { database.createSnapshot() != null },
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         isObserverEnabled = isObserverEnabled(),
-                        latestCapture = readLatestCapture()
+                        latestCapture = readLatestCapture(),
+                        onRefreshObserver = { isObserverEnabled() to readLatestCapture() }
                     )
                 }
             }
@@ -110,13 +111,16 @@ private fun CollectorApp(
     onSnapshot: () -> Boolean,
     onOpenAccessibilitySettings: () -> Unit,
     isObserverEnabled: Boolean,
-    latestCapture: String
+    latestCapture: String,
+    onRefreshObserver: () -> Pair<Boolean, String>
 ) {
     var section by remember { mutableStateOf(Section.ARCHIVE) }
     var refresh by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
     var showAddRoute by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
+    var observerEnabled by remember { mutableStateOf(isObserverEnabled) }
+    var captureText by remember { mutableStateOf(latestCapture) }
     var selectedRoute by remember { mutableStateOf<CollectorRoute?>(null) }
     var selectedEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selectedScene by remember { mutableStateOf<CollectorScene?>(null) }
@@ -185,14 +189,14 @@ private fun CollectorApp(
                         Text(if (selectedPackage == null) "Выбрать Iroke" else "Изменить приложение")
                     }
                     Text("Наблюдение за Iroke", style = MaterialTheme.typography.titleMedium)
-                    Text(if (isObserverEnabled) "Служба наблюдения включена." else "Служба наблюдения выключена.")
+                    Text(if (observerEnabled) "Служба наблюдения включена." else "Служба наблюдения выключена.")
                     Button(onClick = onOpenAccessibilitySettings, enabled = selectedPackage != null) {
                         Text("Открыть настройки специальных возможностей")
                     }
                     Text("В настройках Android включи «Waterlily — наблюдение за Iroke». Служба читает только доступные текстовые события выбранного приложения и хранит их на этом устройстве. Она не нажимает кнопки.")
                     Text("Последние полученные события", style = MaterialTheme.typography.titleMedium)
-                    Text(latestCapture)
-                    OutlinedButton(onClick = { refresh++ }) { Text("Обновить журнал") }
+                    Text(captureText)
+                    OutlinedButton(onClick = { val state = onRefreshObserver(); observerEnabled = state.first; captureText = state.second }) { Text("Проверить состояние и обновить журнал") }
                 }
             }
         }
