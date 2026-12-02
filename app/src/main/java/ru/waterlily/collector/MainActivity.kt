@@ -1,6 +1,9 @@
 package ru.waterlily.collector
 
 import android.os.Bundle
+import android.os.Build
+import android.media.projection.MediaProjectionManager
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -39,6 +42,17 @@ private data class LaunchableApp(val label: String, val packageName: String)
 class MainActivity : ComponentActivity() {
     private lateinit var database: CollectorDatabase
     private val appPrefs by lazy { getSharedPreferences("collector_settings", MODE_PRIVATE) }
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            val serviceIntent = Intent(this, ScreenCaptureOcrService::class.java).apply {
+                putExtra(ScreenCaptureOcrService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCaptureOcrService.EXTRA_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         database = CollectorDatabase(this)
@@ -64,7 +78,14 @@ class MainActivity : ComponentActivity() {
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         isObserverEnabled = isObserverEnabled(),
                         latestCapture = readLatestCapture(),
-                        onRefreshObserver = { isObserverEnabled() to readLatestCapture() }
+                        onRefreshObserver = { isObserverEnabled() to readLatestCapture() },
+                        ocrCapture = readLatestOcr(),
+                        onStartScreenCapture = {
+                            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                        },
+                        onStopScreenCapture = { stopService(Intent(this, ScreenCaptureOcrService::class.java)) },
+                        onRefreshOcr = { readLatestOcr() }
                     )
                 }
             }
@@ -81,6 +102,13 @@ class MainActivity : ComponentActivity() {
         if (!file.exists()) return "Пока нет полученных событий."
         return runCatching { file.readLines().takeLast(8).joinToString("\n").takeLast(2400) }
             .getOrDefault("Не удалось прочитать журнал.")
+    }
+
+    private fun readLatestOcr(): String {
+        val file = java.io.File(filesDir, "ocr_capture.log")
+        if (!file.exists()) return "Пока нет распознанного текста."
+        return runCatching { file.readText().takeLast(7000) }
+            .getOrDefault("Не удалось прочитать журнал OCR.")
     }
 
     private fun loadLaunchableApps(): List<LaunchableApp> {
@@ -112,7 +140,11 @@ private fun CollectorApp(
     onOpenAccessibilitySettings: () -> Unit,
     isObserverEnabled: Boolean,
     latestCapture: String,
-    onRefreshObserver: () -> Pair<Boolean, String>
+    onRefreshObserver: () -> Pair<Boolean, String>,
+    ocrCapture: String,
+    onStartScreenCapture: () -> Unit,
+    onStopScreenCapture: () -> Unit,
+    onRefreshOcr: () -> String
 ) {
     var section by remember { mutableStateOf(Section.ARCHIVE) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -121,6 +153,7 @@ private fun CollectorApp(
     var showAppPicker by remember { mutableStateOf(false) }
     var observerEnabled by remember { mutableStateOf(isObserverEnabled) }
     var captureText by remember { mutableStateOf(latestCapture) }
+    var ocrText by remember { mutableStateOf(ocrCapture) }
     var selectedRoute by remember { mutableStateOf<CollectorRoute?>(null) }
     var selectedEpisode by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selectedScene by remember { mutableStateOf<CollectorScene?>(null) }
@@ -197,6 +230,13 @@ private fun CollectorApp(
                     Text("Последние полученные события", style = MaterialTheme.typography.titleMedium)
                     Text(captureText)
                     OutlinedButton(onClick = { val state = onRefreshObserver(); observerEnabled = state.first; captureText = state.second }) { Text("Проверить состояние и обновить журнал") }
+                    Text("Распознавание текста с экрана", style = MaterialTheme.typography.titleMedium)
+                    Text("После запуска Android покажет системный запрос на захват экрана. Выбери окно Iroke, если такая возможность будет предложена. Распознавание выполняется на устройстве; снимки экрана не сохраняются.")
+                    Button(onClick = onStartScreenCapture, enabled = selectedPackage != null) { Text("Запустить распознавание экрана") }
+                    OutlinedButton(onClick = onStopScreenCapture) { Text("Остановить распознавание") }
+                    OutlinedButton(onClick = { ocrText = onRefreshOcr() }) { Text("Обновить распознанный текст") }
+                    Text("Распознанный текст", style = MaterialTheme.typography.titleMedium)
+                    Text(ocrText)
                 }
             }
         }
