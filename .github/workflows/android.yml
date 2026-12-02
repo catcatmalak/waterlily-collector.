@@ -42,6 +42,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare Russian OCR model
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata \
+            --output app/src/main/assets/tessdata/rus.traineddata
+          test -s app/src/main/assets/tessdata/rus.traineddata
+
       - name: Restore stable debug signing key
         run: |
           base64 --decode keystore/waterlily-debug.keystore.base64 > app/waterlily-debug.keystore
