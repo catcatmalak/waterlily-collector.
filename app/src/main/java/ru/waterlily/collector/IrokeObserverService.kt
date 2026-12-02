@@ -2,11 +2,12 @@ package ru.waterlily.collector
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
 
 /**
- * Explicitly enabled, read-only observer. It records text events only from the
- * package the user selected in Collector settings. It never performs gestures.
+ * Read-only observer for the user-selected game package.
+ * Reads exposed accessibility-node text; never clicks or gestures.
  */
 class IrokeObserverService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -15,24 +16,47 @@ class IrokeObserverService : AccessibilityService() {
         val target = prefs.getString("target_app_package", null) ?: return
         if (event.packageName?.toString() != target) return
 
-        val parts = mutableListOf<String>()
+        val parts = linkedSetOf<String>()
         event.text?.forEach { value ->
             value?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
         }
         event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(parts::add)
-        if (parts.isEmpty()) return
 
-        val uniqueText = parts.distinct().joinToString(" | ").take(4000)
+        // Some apps expose text in the accessibility tree but not in event.text.
+        runCatching {
+            rootInActiveWindow?.let { root ->
+                if (root.packageName?.toString() == target) collectNodeText(root, parts, 0)
+                root.recycle()
+            }
+        }
+
+        if (parts.isEmpty()) return
+        val uniqueText = parts.joinToString(" | ").take(6000)
         val line = "${System.currentTimeMillis()}\t${event.eventType}\t$uniqueText\n"
         runCatching {
             val file = File(filesDir, "iroke_observer.log")
             synchronized(FILE_LOCK) {
                 if (file.exists() && file.length() > MAX_LOG_BYTES) {
-                    val tail = file.readLines().takeLast(100).joinToString("\n", postfix = "\n")
+                    val tail = file.readLines().takeLast(120).joinToString("\n", postfix = "\n")
                     file.writeText(tail)
                 }
                 file.appendText(line)
             }
+        }
+    }
+
+    private fun collectNodeText(node: AccessibilityNodeInfo, output: MutableSet<String>, depth: Int) {
+        if (depth > 18 || output.size >= 160) return
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(output::add)
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(output::add)
+        for (index in 0 until node.childCount) {
+            val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
+            try {
+                collectNodeText(child, output, depth + 1)
+            } finally {
+                child.recycle()
+            }
+            if (output.size >= 160) break
         }
     }
 
