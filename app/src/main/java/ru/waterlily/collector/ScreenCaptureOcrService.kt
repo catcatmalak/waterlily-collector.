@@ -156,7 +156,7 @@ class ScreenCaptureOcrService : Service() {
             try {
                 val engine = getTesseract() ?: return@execute
                 engine.setImage(bitmap)
-                val recognized = engine.uTF8Text?.trim().orEmpty()
+                val recognized = engine.getUTF8Text()?.trim().orEmpty()
                 if (recognized.length >= 3 && recognized != lastText) {
                     lastText = recognized
                     appendOcrText(recognized)
