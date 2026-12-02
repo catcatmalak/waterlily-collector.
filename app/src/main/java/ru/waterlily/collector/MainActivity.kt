@@ -3,6 +3,8 @@ package ru.waterlily.collector
 import android.os.Bundle
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
+import android.text.TextUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -58,12 +60,28 @@ class MainActivity : ComponentActivity() {
                             selectedAppLabel = app.label
                             selectedPackage = app.packageName
                         },
-                        onSnapshot = { database.createSnapshot() != null }
+                        onSnapshot = { database.createSnapshot() != null },
+                        onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                        isObserverEnabled = isObserverEnabled(),
+                        latestCapture = readLatestCapture()
                     )
                 }
             }
         }
     }
+    private fun isObserverEnabled(): Boolean {
+        val expected = "$packageName/${IrokeObserverService::class.java.name}"
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
+    private fun readLatestCapture(): String {
+        val file = java.io.File(filesDir, "iroke_observer.log")
+        if (!file.exists()) return "Пока нет полученных событий."
+        return runCatching { file.readLines().takeLast(8).joinToString("\n").takeLast(2400) }
+            .getOrDefault("Не удалось прочитать журнал.")
+    }
+
     private fun loadLaunchableApps(): List<LaunchableApp> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
@@ -89,7 +107,10 @@ private fun CollectorApp(
     selectedPackage: String?,
     availableApps: List<LaunchableApp>,
     onSelectApp: (LaunchableApp) -> Unit,
-    onSnapshot: () -> Boolean
+    onSnapshot: () -> Boolean,
+    onOpenAccessibilitySettings: () -> Unit,
+    isObserverEnabled: Boolean,
+    latestCapture: String
 ) {
     var section by remember { mutableStateOf(Section.ARCHIVE) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -163,7 +184,15 @@ private fun CollectorApp(
                     Button(onClick = { showAppPicker = true }) {
                         Text(if (selectedPackage == null) "Выбрать Iroke" else "Изменить приложение")
                     }
-                    Text("Пока это только выбор установленного приложения. Наблюдение за экраном и распознавание текста будут добавлены и проверены отдельно.")
+                    Text("Наблюдение за Iroke", style = MaterialTheme.typography.titleMedium)
+                    Text(if (isObserverEnabled) "Служба наблюдения включена." else "Служба наблюдения выключена.")
+                    Button(onClick = onOpenAccessibilitySettings, enabled = selectedPackage != null) {
+                        Text("Открыть настройки специальных возможностей")
+                    }
+                    Text("В настройках Android включи «Waterlily — наблюдение за Iroke». Служба читает только доступные текстовые события выбранного приложения и хранит их на этом устройстве. Она не нажимает кнопки.")
+                    Text("Последние полученные события", style = MaterialTheme.typography.titleMedium)
+                    Text(latestCapture)
+                    OutlinedButton(onClick = { refresh++ }) { Text("Обновить журнал") }
                 }
             }
         }
