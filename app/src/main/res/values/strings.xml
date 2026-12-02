@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="iroke_observer_description">Сохраняет доступные текстовые события только выбранного пользователем приложения Iroke в локальный журнал Waterlily Collector. Не нажимает кнопки и не управляет игрой.</string>
+</resources>
