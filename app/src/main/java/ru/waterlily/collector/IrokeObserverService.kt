@@ -13,6 +13,9 @@ class IrokeObserverService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val prefs = getSharedPreferences("collector_settings", MODE_PRIVATE)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            prefs.edit().putString("active_package", event.packageName?.toString()).apply()
+        }
         val target = prefs.getString("target_app_package", null) ?: return
         if (event.packageName?.toString() != target) return
 
